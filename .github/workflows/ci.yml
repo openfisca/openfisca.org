@@ -1,0 +1,91 @@
+# Remplace la configuration CircleCI (.circleci/config.yml), retirée.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm install
+      - name: Lint CSS
+        run: npm run lint:css
+      - name: Lint JavaScript
+        run: npm run lint:js
+      - name: Check showcase data
+        run: npm run test:showcase
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.147.1'
+          extended: true
+      - run: hugo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: public
+          path: public
+          include-hidden-files: true
+
+  html_validate:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: public
+          path: public
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+      - name: Install html-proofer
+        run: gem install html-proofer --version 4.4.3
+      - name: Check HTML common mistakes
+        run: htmlproofer ./public --assume-extension .html --disable-external true --ignore-empty-alt true --allow-missing-href true
+
+  deploy:
+    needs: [test, build, html_validate]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: public
+          path: public
+      - name: Publish to openfisca.org
+        env:
+          CIRCLE_SHA1: ${{ github.sha }}  # lu par publish.js pour le message de commit
+        run: |
+          touch public/.nojekyll # Bypass Jekyll processing on GitHub Pages
+          git fetch origin gh-pages
+          git checkout gh-pages
+          cp -R doc /tmp/doc
+          git checkout -
+          mv /tmp/doc public/doc
+          npm run publish
